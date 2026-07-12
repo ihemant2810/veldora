@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veldora — long video in, shorts out. On your machine.</title>
+<meta name="description" content="Veldora turns long videos into short-form clips using local AI on your own NVIDIA GPU. Nothing uploaded, no queue, no cloud.">
+<link rel="icon" href="logo.png">
+<meta property="og:title" content="Veldora — long video in, shorts out. On your machine.">
+<meta property="og:description" content="Local AI clip generation for Windows. Your GPU, your files, zero uploads.">
+<meta property="og:image" content="lockup.png">
+<style>
+  :root{
+    --bg:#08070c; --panel:#0e0c16; --line:#221d33; --line-hot:#3a2d5c;
+    --ink:#efeaf7; --dim:#8c85a3; --dimmer:#5b556e;
+    --v:#a855f7; --v-hot:#c98cff; --v-deep:#6d28d9;
+    --ok:#4ade80; --warn:#fbbf24;
+    --mono:ui-monospace,"Cascadia Mono","Consolas",monospace;
+    --sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--sans);
+    -webkit-font-smoothing:antialiased; overflow-x:hidden;
+    background-image:
+      radial-gradient(900px 600px at 78% -8%, rgba(168,85,247,.16), transparent 62%),
+      radial-gradient(700px 500px at -5% 40%, rgba(109,40,217,.10), transparent 60%);
+    background-attachment:fixed;
+  }
+  /* film-grain + scanline: the whole page is a monitor */
+  body::after{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:60; opacity:.35;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,.022) 0 1px,transparent 1px 3px);
+    mix-blend-mode:overlay;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1140px;margin:0 auto;padding:0 28px}
+
+  /* ── playhead: scroll progress = scrub position ───────────── */
+  #playhead{position:fixed;top:0;left:0;height:2px;width:0%;z-index:70;
+    background:linear-gradient(90deg,var(--v-deep),var(--v),var(--v-hot));
+    box-shadow:0 0 14px var(--v),0 0 40px rgba(168,85,247,.5)}
+  #playhead::after{content:"";position:absolute;right:-1px;top:-3px;width:2px;height:8px;background:#fff;box-shadow:0 0 10px #fff}
+
+  /* left rail timecode */
+  #rail{position:fixed;left:14px;top:50%;transform:translateY(-50%);z-index:65;
+    display:flex;flex-direction:column;align-items:center;gap:14px;font-family:var(--mono);font-size:11px;color:var(--dimmer)}
+  #rail .tc{color:var(--v-hot);letter-spacing:.06em;writing-mode:vertical-rl;text-orientation:mixed}
+  #rail .tick{width:1px;height:120px;background:linear-gradient(180deg,transparent,var(--line-hot),transparent)}
+  @media(max-width:1080px){#rail{display:none}}
+
+  /* ── nav ─────────────────────────────────────────────────── */
+  nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
+    background:rgba(8,7,12,.72);border-bottom:1px solid var(--line)}
+  nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.22em;font-size:13px}
+  .brand img{width:26px;height:26px;filter:drop-shadow(0 0 8px rgba(168,85,247,.75))}
+  .navlinks{display:flex;gap:26px;font-family:var(--mono);font-size:12px;color:var(--dim)}
+  .navlinks a:hover{color:var(--v-hot)}
+  @media(max-width:720px){.navlinks{display:none}}
+  .ghost{border:1px solid var(--line-hot);padding:8px 14px;border-radius:2px;font-family:var(--mono);font-size:12px;color:var(--v-hot)}
+  .ghost:hover{background:rgba(168,85,247,.12)}
+
+  /* ── section chrome: everything is a labelled panel ───────── */
+  section{padding:110px 0;position:relative}
+  .slug{font-family:var(--mono);font-size:11px;letter-spacing:.28em;color:var(--dimmer);
+    display:flex;align-items:center;gap:12px;margin-bottom:22px;text-transform:uppercase}
+  .slug::before{content:"";width:26px;height:1px;background:var(--v)}
+  h2{font-size:clamp(30px,4.4vw,50px);line-height:1.04;letter-spacing:-.03em;font-weight:700}
+  h2 em{font-style:normal;color:var(--v-hot);text-shadow:0 0 30px rgba(168,85,247,.55)}
+  .lede{color:var(--dim);font-size:17px;line-height:1.65;max-width:60ch;margin-top:18px}
+
+  /* ── hero ────────────────────────────────────────────────── */
+  .hero{padding:88px 0 60px}
+  .filebar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-family:var(--mono);font-size:12px;color:var(--dim);
+    border:1px solid var(--line);border-left:2px solid var(--v);background:var(--panel);padding:10px 14px;margin-bottom:34px}
+  .filebar b{color:var(--ink);font-weight:500}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);display:inline-block}
+  h1{font-size:clamp(38px,6.6vw,76px);line-height:.98;letter-spacing:-.045em;font-weight:700;max-width:16ch}
+  h1 .strike{color:var(--dimmer);text-decoration:line-through;text-decoration-color:var(--v);text-decoration-thickness:3px}
+  h1 .glow{color:var(--v-hot);text-shadow:0 0 44px rgba(168,85,247,.6)}
+  .herofoot{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:38px}
+  .cta{background:var(--v);color:#0a0410;font-weight:650;padding:14px 24px;border-radius:2px;font-size:15px;
+    box-shadow:0 0 0 1px var(--v-hot) inset,0 0 34px rgba(168,85,247,.45);transition:.15s}
+  .cta:hover{background:var(--v-hot);box-shadow:0 0 0 1px #fff inset,0 0 52px rgba(201,140,255,.7);transform:translateY(-1px)}
+  .cta small{display:block;font-weight:400;font-size:11px;font-family:var(--mono);opacity:.72}
+  .meta{font-family:var(--mono);font-size:12px;color:var(--dimmer);line-height:1.7}
+
+  /* ── waveform / the cut ──────────────────────────────────── */
+  .stage{margin-top:64px;border:1px solid var(--line);background:
+    linear-gradient(180deg,rgba(168,85,247,.05),transparent 60%),var(--panel);padding:18px 18px 14px}
+  .stagehead{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--dimmer);margin-bottom:14px;letter-spacing:.1em}
+  #wave{display:flex;align-items:center;gap:2px;height:120px}
+  #wave i{flex:1;background:var(--line-hot);border-radius:1px;transition:background .5s,box-shadow .5s,transform .5s}
+  #wave i.keep{background:linear-gradient(180deg,var(--v-hot),var(--v-deep));box-shadow:0 0 12px rgba(168,85,247,.65);transform:scaleY(1.25)}
+  .ruler{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--dimmer);margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+
+  /* clip cards */
+  .clips{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin-top:26px}
+  .clip{aspect-ratio:9/16;border:1px solid var(--line-hot);background:
+    linear-gradient(165deg,rgba(168,85,247,.20),rgba(14,12,22,.9));
+    position:relative;overflow:hidden;padding:12px;display:flex;flex-direction:column;justify-content:space-between;
+    opacity:0;transform:translateY(26px) scale(.96)}
+  .reveal .clip{animation:pop .6s cubic-bezier(.2,.9,.25,1) forwards}
+  .clip:nth-child(2){animation-delay:.09s}.clip:nth-child(3){animation-delay:.18s}
+  .clip:nth-child(4){animation-delay:.27s}.clip:nth-child(5){animation-delay:.36s}.clip:nth-child(6){animation-delay:.45s}
+  @keyframes pop{to{opacity:1;transform:none}}
+  .clip .tcbadge{font-family:var(--mono);font-size:10px;color:var(--v-hot);background:rgba(8,7,12,.75);
+    border:1px solid var(--line-hot);padding:3px 6px;align-self:flex-start}
+  .clip .sub{font-size:13px;font-weight:650;line-height:1.25;text-align:center;text-shadow:0 2px 10px #000;
+    background:rgba(8,7,12,.55);padding:6px;border-bottom:2px solid var(--v)}
+  .clip .score{position:absolute;top:10px;right:10px;font-family:var(--mono);font-size:10px;color:var(--ok)}
+  .clip:hover{border-color:var(--v-hot);box-shadow:0 0 40px rgba(168,85,247,.25)}
+
+  /* ── engine log ──────────────────────────────────────────── */
+  .console{border:1px solid var(--line);background:#0a0910;font-family:var(--mono);font-size:13px;line-height:1.9;
+    box-shadow:0 30px 90px -30px rgba(168,85,247,.35)}
+  .console .bar{display:flex;justify-content:space-between;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line);
+    background:var(--panel);color:var(--dimmer);font-size:11px;letter-spacing:.08em}
+  .console .body{padding:18px 14px;overflow-x:auto}
+  .ln{display:grid;grid-template-columns:26px 1fr 74px;gap:14px;white-space:nowrap;
+    opacity:0;transform:translateX(-8px)}
+  .reveal .ln{animation:in .34s ease forwards}
+  @keyframes in{to{opacity:1;transform:none}}
+  .ln .n{color:var(--dimmer)}
+  .ln .t{color:var(--dim);text-align:right}
+  .ln .m{color:var(--ink)}
+  .ln .m u{text-decoration:none;color:var(--v-hot)}
+  .ln.done .m::before{content:"✓ ";color:var(--ok)}
+  .ln.sum{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;color:var(--ok)}
+  .ln.sum .m{color:var(--ok)}
+  .why{margin-top:22px;font-family:var(--mono);font-size:12px;color:var(--dim);border-left:2px solid var(--line-hot);padding-left:14px;line-height:1.8}
+  .why b{color:var(--v-hot);font-weight:400}
+
+  /* ── packet capture / local ──────────────────────────────── */
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);margin-top:52px;font-family:var(--mono);font-size:12.5px}
+  @media(max-width:820px){.split{grid-template-columns:1fr}}
+  .split>div{padding:22px}
+  .split .them{border-right:1px solid var(--line);background:repeating-linear-gradient(135deg,transparent 0 12px,rgba(255,255,255,.012) 12px 24px)}
+  @media(max-width:820px){.split .them{border-right:0;border-bottom:1px solid var(--line)}}
+  .split h3{font-size:11px;letter-spacing:.24em;color:var(--dimmer);margin-bottom:18px;font-weight:500;text-transform:uppercase}
+  .split .us h3{color:var(--v-hot)}
+  .pkt{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px dashed var(--line);color:var(--dim)}
+  .pkt span:last-child{white-space:nowrap}
+  .them .pkt span:last-child{color:#f87171}
+  .us .pkt span:last-child{color:var(--ok)}
+  .verdict{margin-top:18px;font-size:13px;color:var(--ink)}
+  .them .verdict{color:var(--dimmer)}
+
+  /* ── datasheet ───────────────────────────────────────────── */
+  .sheet{margin-top:48px;border:1px solid var(--line);font-family:var(--mono);font-size:13px}
+  .row{display:grid;grid-template-columns:200px 1fr;border-bottom:1px solid var(--line)}
+  .row:last-child{border-bottom:0}
+  .row:hover{background:rgba(168,85,247,.05)}
+  .row dt{padding:14px 18px;color:var(--dimmer);letter-spacing:.1em;font-size:11px;text-transform:uppercase;border-right:1px solid var(--line);background:rgba(255,255,255,.012)}
+  .row dd{padding:14px 18px;color:var(--ink)}
+  .row dd small{color:var(--dim)}
+  @media(max-width:640px){.row{grid-template-columns:1fr}.row dt{border-right:0;border-bottom:1px solid var(--line)}}
+
+  /* ── close ───────────────────────────────────────────────── */
+  .end{text-align:center;padding:130px 0 90px;border-top:1px solid var(--line);
+    background:radial-gradient(600px 300px at 50% 100%,rgba(168,85,247,.14),transparent 70%)}
+  .end img{width:150px;opacity:.95;filter:drop-shadow(0 0 40px rgba(168,85,247,.45))}
+  .end h2{margin:10px auto 0;max-width:20ch}
+  footer{border-top:1px solid var(--line);padding:26px 0;font-family:var(--mono);font-size:11px;color:var(--dimmer)}
+  footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+
+  .fade{opacity:0;transform:translateY(20px);transition:opacity .7s ease,transform .7s ease}
+  .fade.reveal{opacity:1;transform:none}
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.fade,.clip,.ln{opacity:1!important;transform:none!important}}
+</style>
+</head>
+<body>
+
+<div id="playhead"></div>
+<div id="rail"><div class="tick"></div><div class="tc" id="tc">00:00:00</div><div class="tick"></div></div>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="logo.png" alt="">VELDORA</a>
+    <div class="navlinks">
+      <a href="#cut">THE CUT</a>
+      <a href="#pipeline">PIPELINE</a>
+      <a href="#local">OFFLINE</a>
+      <a href="#spec">SPEC</a>
+    </div>
+    <a class="ghost" href="#get">GET&nbsp;VELDORA</a>
+  </div>
+</nav>
+
+<!-- ══ HERO ══ -->
+<header class="hero wrap" id="top">
+  <div class="filebar">
+    <span><span class="dot"></span> ENGINE 127.0.0.1:8756</span>
+    <span>SRC <b>podcast_ep_142.mp4</b></span>
+    <span>2:47:33</span>
+    <span>4.21 GB</span>
+    <span>GPU <b>RTX 4080 SUPER · 16 GB</b></span>
+    <span>UPLOAD <b style="color:var(--ok)">0 B</b></span>
+  </div>
+
+  <h1>Three hours of you. <span class="strike">Ten seconds</span> <span class="glow">Eleven clips</span> worth posting.</h1>
+
+  <p class="lede">Veldora is a Windows app that watches your long video the way an editor does — hears every word,
+    knows who's speaking, finds the moments that land — and cuts them into vertical shorts with burned-in subtitles.
+    It runs entirely on your own GPU. Your footage never leaves the machine, because it never had to.</p>
+
+  <div class="herofoot">
+    <a class="cta" href="#get">Download for Windows<small>free · v1.0 · NVIDIA GPU required</small></a>
+    <div class="meta">No account. No upload. No render queue.<br>Scroll to scrub the pipeline. ↓</div>
+  </div>
+</header>
+
+<!-- ══ THE CUT ══ -->
+<section id="cut" class="wrap fade">
+  <div class="slug">01 — The cut</div>
+  <h2>Most of a podcast is <em>throat-clearing.</em></h2>
+  <p class="lede">Veldora scores every second of the transcript — hooks, punchlines, story beats, the bit where
+    someone finally says the thing. Below is a real waveform. The lit segments are what survived.</p>
+
+  <div class="stage">
+    <div class="stagehead">
+      <span>WAVEFORM · 44.1 kHz MONO · 10,053 s</span>
+      <span id="cutcount">11 SEGMENTS RETAINED · 99.3% DISCARDED</span>
+    </div>
+    <div id="wave"></div>
+    <div class="ruler"><span>00:00:00</span><span>00:41:53</span><span>01:23:46</span><span>02:05:39</span><span>02:47:33</span></div>
+  </div>
+
+  <div class="clips">
+    <div class="clip"><span class="score">9.4</span><span class="tcbadge">01:12:04 → 01:12:38</span><div class="sub">"I lost ₹40 lakh learning that lesson."</div></div>
+    <div class="clip"><span class="score">9.1</span><span class="tcbadge">00:27:51 → 00:28:29</span><div class="sub">"Nobody tells you the first year is unpaid."</div></div>
+    <div class="clip"><span class="score">8.8</span><span class="tcbadge">02:02:17 → 02:02:55</span><div class="sub">"Stop asking for permission to start."</div></div>
+    <div class="clip"><span class="score">8.6</span><span class="tcbadge">00:54:33 → 00:55:09</span><div class="sub">"The algorithm isn't your problem. Boredom is."</div></div>
+    <div class="clip"><span class="score">8.5</span><span class="tcbadge">01:44:12 → 01:44:47</span><div class="sub">"Hire slow. Fire on a Tuesday."</div></div>
+    <div class="clip"><span class="score">8.3</span><span class="tcbadge">02:31:08 → 02:31:44</span><div class="sub">"I still edit my own videos. That's the point."</div></div>
+  </div>
+  <p class="why">Spoken in Hindi. Subtitled in English. <b>Whisper handles the speech, NLLB handles the translation, and neither one phones home.</b></p>
+</section>
+
+<!-- ══ PIPELINE ══ -->
+<section id="pipeline" class="wrap fade">
+  <div class="slug">02 — Ten steps, one warm GPU</div>
+  <h2>You press Start. <em>This</em> is what happens.</h2>
+  <p class="lede">Veldora keeps a Python AI engine running beside the app, holding every model in VRAM.
+    Load the models once, not ten times. Here's the log from the run above.</p>
+
+  <div class="console" style="margin-top:44px">
+    <div class="bar"><span>veldora://engine — job 0x1f4a — RTX 4080 SUPER</span><span id="blink">▊ RUNNING</span></div>
+    <div class="body">
+      <div class="ln done"><span class="n">01</span><span class="m">extract audio &nbsp;<u>ffmpeg → 16 kHz mono wav</u></span><span class="t">0:12</span></div>
+      <div class="ln done"><span class="n">02</span><span class="m">transcribe &nbsp;<u>whisper large-v3 · hi</u> · 31,204 words</span><span class="t">4:38</span></div>
+      <div class="ln done"><span class="n">03</span><span class="m">diarize speakers &nbsp;<u>pyannote</u> · 2 voices found</span><span class="t">1:22</span></div>
+      <div class="ln done"><span class="n">04</span><span class="m">translate hi → en &nbsp;<u>NLLB-200</u></span><span class="t">0:47</span></div>
+      <div class="ln done"><span class="n">05</span><span class="m">scene analysis · 1,842 cuts detected</span><span class="t">0:58</span></div>
+      <div class="ln done"><span class="n">06</span><span class="m">score moments &nbsp;<u>hook · payoff · density</u></span><span class="t">0:11</span></div>
+      <div class="ln done"><span class="n">07</span><span class="m">generate clips · 11 survivors ≥ 8.0</span><span class="t">0:03</span></div>
+      <div class="ln done"><span class="n">08</span><span class="m">render subtitles · word-level timing</span><span class="t">1:16</span></div>
+      <div class="ln done"><span class="n">09</span><span class="m">reframe 9:16 · 1:1 · 16:9</span><span class="t">0:34</span></div>
+      <div class="ln done"><span class="n">10</span><span class="m">export &nbsp;<u>ffmpeg · h264_nvenc</u> · 11 files</span><span class="t">2:04</span></div>
+      <div class="ln sum"><span class="n">✳</span><span class="m">done — 2h47m of source → 11 shorts, no upload, no queue</span><span class="t">12:05</span></div>
+    </div>
+  </div>
+
+  <p class="why">
+    <b>Why a persistent engine?</b> Whisper, NLLB and pyannote take 10–30 s each to load into VRAM.
+    A tool that shells out per step pays that toll ten times. Veldora pays it once and streams progress
+    back over a socket bound to localhost — a socket that has no route to the internet.
+  </p>
+</section>
+
+<!-- ══ LOCAL ══ -->
+<section id="local" class="wrap fade">
+  <div class="slug">03 — Offline by construction</div>
+  <h2>The cheapest way to keep your footage private is to <em>never send it anywhere.</em></h2>
+  <p class="lede">Every cloud clipper starts the same way: upload 4 GB, wait behind strangers, pay monthly, hope
+    the terms of service still say what they said last year. Here is the same job, two ways.</p>
+
+  <div class="split">
+    <div class="them">
+      <h3>Cloud clipper — network log</h3>
+      <div class="pkt"><span>POST /upload &nbsp;source.mp4</span><span>4.21 GB out ↑</span></div>
+      <div class="pkt"><span>GET /queue &nbsp;position 7 of 23</span><span>18 min wait</span></div>
+      <div class="pkt"><span>POST /transcribe</span><span>3rd-party ASR</span></div>
+      <div class="pkt"><span>your video at rest on</span><span>someone's S3</span></div>
+      <div class="pkt"><span>GET /clips &nbsp;watermarked</span><span>upgrade to remove</span></div>
+      <div class="pkt"><span>POST /billing/subscribe</span><span>$29 / mo · forever</span></div>
+      <div class="verdict">Total data that left your machine: <b>4.21 GB</b>.</div>
+    </div>
+    <div class="us">
+      <h3>Veldora — network log</h3>
+      <div class="pkt"><span>127.0.0.1:8756 &nbsp;/health</span><span>loopback</span></div>
+      <div class="pkt"><span>127.0.0.1:8756 &nbsp;/pipeline</span><span>loopback</span></div>
+      <div class="pkt"><span>ws://127.0.0.1 &nbsp;progress</span><span>loopback</span></div>
+      <div class="pkt"><span>models downloaded</span><span>once, then never</span></div>
+      <div class="pkt"><span>queue</span><span>you're the only one in it</span></div>
+      <div class="pkt"><span>billing</span><span>—</span></div>
+      <div class="verdict">Total data that left your machine: <b style="color:var(--ok)">0 bytes</b>.</div>
+    </div>
+  </div>
+  <p class="why">Unplug the ethernet cable mid-render. Nothing happens. <b>That's the feature.</b></p>
+</section>
+
+<!-- ══ SPEC ══ -->
+<section id="spec" class="wrap fade">
+  <div class="slug">04 — Datasheet</div>
+  <h2>What it eats. <em>What it gives back.</em></h2>
+
+  <dl class="sheet">
+    <div class="row"><dt>Takes in</dt><dd>A YouTube URL, or MP4 / MKV / MOV / AVI / WEBM off your disk</dd></div>
+    <div class="row"><dt>Gives back</dt><dd>MP4 · <b>9:16</b> shorts · <b>1:1</b> posts · <b>16:9</b> clips — subtitles burned in or left off</dd></div>
+    <div class="row"><dt>Speech</dt><dd>Hindi in, English subtitles out <small>— plus whatever else Whisper already knows</small></dd></div>
+    <div class="row"><dt>Runs on</dt><dd>Windows 10 / 11 · NVIDIA GPU with CUDA <small>— 8 GB VRAM comfortable, more is faster</small></dd></div>
+    <div class="row"><dt>First launch</dt><dd>Reads your GPU, VRAM, RAM, cores and free disk, then recommends the model sizes that will actually fit</dd></div>
+    <div class="row"><dt>Ships with</dt><dd>FFmpeg and the runtime, bundled <small>— AI models download separately, once</small></dd></div>
+    <div class="row"><dt>Also does</dt><dd>Background music beds (podcast · cinematic · motivational · vlog) · project history with re-render</dd></div>
+    <div class="row"><dt>Does not do</dt><dd><small>Accounts. Telemetry. Watermarks. Monthly invoices. Uploads.</small></dd></div>
+  </dl>
+</section>
+
+<!-- ══ GET ══ -->
+<section class="end fade" id="get">
+  <div class="wrap">
+    <img src="lockup.png" alt="Veldora">
+    <h2>Your GPU is sitting there <em>doing nothing.</em></h2>
+    <p class="lede" style="margin:20px auto 34px;text-align:center">Give it the three hours you already recorded.</p>
+    <a class="cta" href="#get">Download for Windows<small>free · installer · ~180 MB</small></a>
+    <p class="meta" style="margin-top:26px">Windows 10/11 · NVIDIA GPU · no account required</p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>VELDORA — local AI clip generation</span>
+    <span>WinUI 3 · .NET · Python · FFmpeg · runs on your machine</span>
+  </div>
+</footer>
+
+<script>
+// waveform: deterministic pseudo-random bars, with the "kept" segments lit
+const wave = document.getElementById('wave'), N = 160;
+const KEEP = [[12,17],[38,43],[54,58],[71,77],[92,97],[104,109],[118,123],[131,135],[142,146],[150,153],[156,158]];
+let seed = 42;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+for (let i = 0; i < N; i++) {
+  const bar = document.createElement('i');
+  const env = 0.35 + 0.65 * Math.abs(Math.sin(i / 11) * Math.cos(i / 27));
+  bar.style.height = Math.max(6, (rnd() * 0.55 + env * 0.45) * 100) + '%';
+  if (KEEP.some(([a, b]) => i >= a && i <= b)) { bar.classList.add('keep'); bar.dataset.d = i; }
+  wave.appendChild(bar);
+}
+
+// scroll = scrub. playhead width + timecode on the left rail.
+const DUR = 10053; // 2:47:33 in seconds
+const pad = n => String(n | 0).padStart(2, '0');
+const head = document.getElementById('playhead'), tc = document.getElementById('tc');
+addEventListener('scroll', () => {
+  const p = scrollY / Math.max(1, document.body.scrollHeight - innerHeight);
+  head.style.width = (p * 100) + '%';
+  const s = p * DUR;
+  tc.textContent = pad(s / 3600) + ':' + pad((s / 60) % 60) + ':' + pad(s % 60);
+}, { passive: true });
+
+// reveal on enter — drives the clip pop-in and the log lines
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  e.target.classList.add('reveal');
+  e.target.querySelectorAll('.ln').forEach((l, i) => l.style.animationDelay = (i * 0.11) + 's');
+  io.unobserve(e.target);
+}), { threshold: 0.18 });
+document.querySelectorAll('.fade').forEach(el => io.observe(el));
+</script>
+</body>
+</html>
